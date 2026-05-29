@@ -1,4 +1,4 @@
-import { DeviceKind, Link, NetworkGame, Purchase, Snapshot } from "../simulation/networkGame";
+import { Link, NetworkGame, Purchase, Snapshot, VersionedDeviceKind } from "../simulation/networkGame";
 
 const formatter = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 0,
@@ -7,6 +7,13 @@ const formatter = new Intl.NumberFormat("en-US", {
 const rateFormatter = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
+
+const shopGroups: Array<{ kind: VersionedDeviceKind; label: string }> = [
+  { kind: "workstation", label: "Workstations" },
+  { kind: "switch", label: "Switches" },
+  { kind: "router", label: "Routers" },
+  { kind: "server", label: "Servers" },
+];
 
 export class NetworkHud {
   constructor(
@@ -40,16 +47,34 @@ export class NetworkHud {
       </section>
 
       <section class="panel">
-        <h2>Build</h2>
-        <div class="actions">
-          ${snapshot.purchases.filter((purchase) => purchase.visible).map((purchase) => this.purchaseButton(purchase)).join("")}
+        <h2>Tools</h2>
+        <button class="tool-toggle ${snapshot.linkPaint.enabled ? "active" : ""}" data-link-paint="${snapshot.linkPaint.enabled ? "off" : "on"}">
+          <span>
+            <b>${snapshot.linkPaint.enabled ? "Painting links" : "Paint links"}</b>
+            <small>${snapshot.linkPaint.message ?? (snapshot.linkPaint.enabled ? "Pick two compatible nodes." : "Create links manually.")}</small>
+          </span>
+        </button>
+        ${snapshot.replacement ? `
+          <button class="tool-toggle active" data-cancel-replace="true">
+            <span>
+              <b>Replacing ${snapshot.replacement.name}</b>
+              <small>Click a ${snapshot.replacement.kind} below V${snapshot.replacement.version}.</small>
+            </span>
+          </button>
+        ` : ""}
+      </section>
+
+      <section class="panel">
+        <h2>Shop</h2>
+        <div class="shop-list">
+          ${shopGroups.map((group) => this.shopGroup(group.label, snapshot.purchases.filter((purchase) => purchase.kind === group.kind))).join("")}
         </div>
       </section>
 
       <section class="panel">
         <h2>Links</h2>
         <div class="link-list">
-          ${busyLinks.map((link) => this.linkUpgrade(link, snapshot)).join("")}
+          ${busyLinks.length > 0 ? busyLinks.map((link) => this.linkUpgrade(link, snapshot)).join("") : '<p class="empty">Paint links to connect the network.</p>'}
         </div>
       </section>
 
@@ -74,11 +99,22 @@ export class NetworkHud {
     `;
   }
 
+  private shopGroup(label: string, purchases: Purchase[]): string {
+    return `
+      <div class="shop-group">
+        <h3>${label}</h3>
+        <div class="actions">
+          ${purchases.filter((purchase) => purchase.visible).map((purchase) => this.purchaseButton(purchase)).join("")}
+        </div>
+      </div>
+    `;
+  }
+
   private purchaseButton(purchase: Purchase): string {
     return `
-      <button class="action" data-buy="${purchase.id}" ${purchase.enabled ? "" : "disabled"}>
+      <button class="action ${purchase.selected ? "selected" : ""}" data-model="${purchase.id}" data-action="${purchase.action}" ${purchase.enabled ? "" : "disabled"}>
         <span>
-          <b>${purchase.label}</b>
+          <b>V${purchase.version} ${purchase.label}</b>
           <small>${purchase.description}</small>
         </span>
         <strong>${formatter.format(purchase.cost)}</strong>
@@ -107,9 +143,24 @@ export class NetworkHud {
 
   private handleClick(event: Event): void {
     const target = event.target as HTMLElement;
-    const buyButton = target.closest<HTMLButtonElement>("[data-buy]");
-    if (buyButton?.dataset.buy) {
-      this.network.buy(buyButton.dataset.buy as DeviceKind);
+    const paintButton = target.closest<HTMLButtonElement>("[data-link-paint]");
+    if (paintButton?.dataset.linkPaint) {
+      this.network.setLinkPaintEnabled(paintButton.dataset.linkPaint === "on");
+      return;
+    }
+
+    if (target.closest("[data-cancel-replace]")) {
+      this.network.cancelReplacement();
+      return;
+    }
+
+    const modelButton = target.closest<HTMLButtonElement>("[data-model]");
+    if (modelButton?.dataset.model) {
+      if (modelButton.dataset.action === "add") {
+        this.network.buyModel(modelButton.dataset.model);
+      } else {
+        this.network.beginReplacement(modelButton.dataset.model);
+      }
       return;
     }
 
@@ -130,7 +181,7 @@ export class NetworkHud {
     if (efficiency) efficiency.textContent = `${rateFormatter.format(snapshot.networkEfficiency * 100)}%`;
 
     snapshot.purchases.forEach((purchase) => {
-      const button = this.root.querySelector<HTMLButtonElement>(`[data-buy="${purchase.id}"]`);
+      const button = this.root.querySelector<HTMLButtonElement>(`[data-model="${purchase.id}"]`);
       if (button) button.disabled = !purchase.enabled;
     });
 

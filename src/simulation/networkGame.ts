@@ -1,4 +1,18 @@
 export type DeviceKind = "workstation" | "switch" | "router" | "server" | "firewall" | "internet" | "site";
+export type VersionedDeviceKind = "workstation" | "switch" | "router" | "server";
+export type ShopAction = "add" | "replace";
+
+export interface DeviceModel {
+  id: string;
+  kind: VersionedDeviceKind;
+  version: number;
+  name: string;
+  cost: number;
+  traffic: number;
+  routingCapacity: number;
+  maxLinks: number;
+  packetValue: number;
+}
 
 export interface Device {
   id: string;
@@ -9,13 +23,13 @@ export interface Device {
   y: number;
   throughput: number;
   packetValue: number;
-  level: number;
+  version: number;
+  modelId?: string;
   routingCapacity: number;
   routingLoad: number;
   maxLinks: number;
   online: boolean;
   movable: boolean;
-  parentId?: string;
 }
 
 export interface Link {
@@ -44,11 +58,28 @@ export interface Site {
 
 export interface Purchase {
   id: string;
+  kind: VersionedDeviceKind;
+  version: number;
+  action: ShopAction;
   label: string;
   description: string;
   cost: number;
   enabled: boolean;
   visible: boolean;
+  selected: boolean;
+}
+
+export interface LinkPaintState {
+  enabled: boolean;
+  fromId?: string;
+  message?: string;
+}
+
+export interface ReplacementState {
+  modelId: string;
+  kind: VersionedDeviceKind;
+  version: number;
+  name: string;
 }
 
 export interface Snapshot {
@@ -62,15 +93,18 @@ export interface Snapshot {
   sites: Site[];
   purchases: Purchase[];
   milestones: string[];
+  linkPaint: LinkPaintState;
+  replacement?: ReplacementState;
 }
 
 export interface DeviceMetrics {
   id: string;
   name: string;
   kind: DeviceKind;
-  level: number;
-  upgradeCost: number;
-  canUpgrade: boolean;
+  version: number;
+  modelName: string;
+  nextReplacementCost?: number;
+  canReplace: boolean;
   demandTraffic: number;
   demandMinTraffic: number;
   demandMaxTraffic: number;
@@ -82,67 +116,45 @@ export interface DeviceMetrics {
   clickValue: number;
   connectedLinks: number;
   overloadedLinks: number;
-  parentName?: string;
   connectedNames: string[];
 }
 
-const DEVICE_COST: Record<DeviceKind, number> = {
-  workstation: 20,
-  switch: 80,
-  router: 220,
-  server: 520,
-  firewall: 900,
-  internet: 0,
-  site: 1800,
-};
+const MODEL_CATALOG: DeviceModel[] = [
+  { id: "workstation-v1", kind: "workstation", version: 1, name: "Basic Workstation", cost: 25, traffic: 0.35, routingCapacity: 0, maxLinks: 1, packetValue: 1 },
+  { id: "workstation-v2", kind: "workstation", version: 2, name: "Office Workstation", cost: 80, traffic: 0.75, routingCapacity: 0, maxLinks: 1, packetValue: 2 },
+  { id: "workstation-v3", kind: "workstation", version: 3, name: "Power User PC", cost: 220, traffic: 1.45, routingCapacity: 0, maxLinks: 1, packetValue: 4 },
+  { id: "workstation-v4", kind: "workstation", version: 4, name: "Analyst Tower", cost: 620, traffic: 2.6, routingCapacity: 0, maxLinks: 1, packetValue: 7 },
+  { id: "workstation-v5", kind: "workstation", version: 5, name: "Engineering Rig", cost: 1600, traffic: 4.5, routingCapacity: 0, maxLinks: 1, packetValue: 11 },
+  { id: "switch-v1", kind: "switch", version: 1, name: "5-Port Switch", cost: 60, traffic: 0, routingCapacity: 6, maxLinks: 5, packetValue: 1 },
+  { id: "switch-v2", kind: "switch", version: 2, name: "8-Port Switch", cost: 160, traffic: 0, routingCapacity: 12, maxLinks: 8, packetValue: 2 },
+  { id: "switch-v3", kind: "switch", version: 3, name: "Managed Switch", cost: 460, traffic: 0, routingCapacity: 24, maxLinks: 12, packetValue: 4 },
+  { id: "switch-v4", kind: "switch", version: 4, name: "Core Switch", cost: 1250, traffic: 0, routingCapacity: 48, maxLinks: 18, packetValue: 7 },
+  { id: "switch-v5", kind: "switch", version: 5, name: "Datacenter Switch", cost: 3400, traffic: 0, routingCapacity: 90, maxLinks: 28, packetValue: 12 },
+  { id: "router-v1", kind: "router", version: 1, name: "Basic Router", cost: 120, traffic: 0, routingCapacity: 10, maxLinks: 3, packetValue: 2 },
+  { id: "router-v2", kind: "router", version: 2, name: "Edge Router", cost: 320, traffic: 0, routingCapacity: 22, maxLinks: 4, packetValue: 4 },
+  { id: "router-v3", kind: "router", version: 3, name: "Business Router", cost: 850, traffic: 0, routingCapacity: 46, maxLinks: 6, packetValue: 7 },
+  { id: "router-v4", kind: "router", version: 4, name: "Backbone Router", cost: 2200, traffic: 0, routingCapacity: 90, maxLinks: 8, packetValue: 12 },
+  { id: "router-v5", kind: "router", version: 5, name: "Carrier Router", cost: 5800, traffic: 0, routingCapacity: 170, maxLinks: 12, packetValue: 20 },
+  { id: "server-v1", kind: "server", version: 1, name: "Home Server", cost: 220, traffic: 1.8, routingCapacity: 2, maxLinks: 1, packetValue: 3 },
+  { id: "server-v2", kind: "server", version: 2, name: "File Server", cost: 600, traffic: 4, routingCapacity: 5, maxLinks: 1, packetValue: 6 },
+  { id: "server-v3", kind: "server", version: 3, name: "App Server", cost: 1600, traffic: 8.5, routingCapacity: 10, maxLinks: 2, packetValue: 10 },
+  { id: "server-v4", kind: "server", version: 4, name: "Rack Server", cost: 4200, traffic: 17, routingCapacity: 18, maxLinks: 2, packetValue: 17 },
+  { id: "server-v5", kind: "server", version: 5, name: "Cluster Node", cost: 10500, traffic: 34, routingCapacity: 32, maxLinks: 3, packetValue: 28 },
+];
 
-const DEVICE_OUTPUT: Record<DeviceKind, number> = {
-  workstation: 0.35,
-  switch: 1.2,
-  router: 3.4,
-  server: 7.5,
-  firewall: 4.6,
-  internet: 0,
-  site: 0,
-};
-
-const PACKET_VALUE: Record<DeviceKind, number> = {
-  workstation: 1,
-  switch: 2,
-  router: 4,
-  server: 7,
-  firewall: 8,
-  internet: 0,
-  site: 0,
-};
-
-const ROUTING_CAPACITY: Record<DeviceKind, number> = {
-  workstation: 0,
-  switch: 7,
-  router: 14,
-  server: 10,
-  firewall: 9,
-  internet: 18,
-  site: 0,
-};
-
-const BASE_MAX_LINKS: Record<DeviceKind, number> = {
-  workstation: 0,
-  switch: 8,
-  router: 3,
-  server: 0,
-  firewall: 0,
-  internet: 0,
-  site: 0,
+const SPECIAL_STATS: Record<Exclude<DeviceKind, VersionedDeviceKind>, { throughput: number; packetValue: number; routingCapacity: number; maxLinks: number; version: number }> = {
+  firewall: { throughput: 0, packetValue: 8, routingCapacity: 9, maxLinks: 2, version: 1 },
+  internet: { throughput: 18, packetValue: 0, routingCapacity: 18, maxLinks: 1, version: 1 },
+  site: { throughput: 0, packetValue: 0, routingCapacity: 0, maxLinks: 0, version: 1 },
 };
 
 const ROUTE_COLORS = {
   internet: 0xeaffaf,
   local: 0x8bd7ff,
-  backbone: 0xffcf5a,
 };
 
 export class NetworkGame extends EventTarget {
+  readonly models = MODEL_CATALOG;
   private packets = 0;
   private reputation = 0;
   private nextId = 1;
@@ -150,6 +162,8 @@ export class NetworkGame extends EventTarget {
   private lastMilestone = "";
   private statEmitElapsed = 0;
   private demandClock = 0;
+  private replacement?: ReplacementState;
+  private linkPaint: LinkPaintState = { enabled: false };
   private devices: Device[] = [];
   private links: Link[] = [];
   private sites: Site[] = [
@@ -157,15 +171,15 @@ export class NetworkGame extends EventTarget {
     { id: "branch", name: "Branch Office", x: 0.66, y: 0.37, unlocked: false },
     { id: "datacenter", name: "Colo Rack", x: 0.58, y: 0.68, unlocked: false },
   ];
-  private milestones = ["First packets routed"];
+  private milestones = ["Paint links to start routing"];
 
   constructor() {
     super();
-    this.addDevice("router", "Starter Router", "hq", 0.38, 0.5, true);
-    this.addDevice("workstation", "Admin Laptop", "hq", 0.23, 0.6, true);
-    this.addDevice("firewall", "Packet Filter", "hq", 0.47, 0.34, true);
+    this.addDevice("router", "Starter Router", "hq", 0.38, 0.5, false, true, 1);
+    this.addDevice("workstation", "Admin Laptop", "hq", 0.23, 0.42, false, true, 1);
+    this.addDevice("firewall", "Packet Filter", "hq", 0.47, 0.34, false);
     this.addDevice("internet", "Internet", "hq", 0.55, 0.22, true, false);
-    this.rebuildTopology();
+    this.updateOnlineState();
   }
 
   tick(deltaSeconds: number): void {
@@ -187,7 +201,7 @@ export class NetworkGame extends EventTarget {
     const activeTraffic = this.activeTrafficFor(device);
     if (activeTraffic <= 0) return 0;
 
-    const earned = device.packetValue * device.level * this.networkEfficiency;
+    const earned = device.packetValue * this.networkEfficiency;
     if (earned <= 0) return 0;
     this.packets += earned;
     this.reputation += earned * 0.02;
@@ -195,37 +209,52 @@ export class NetworkGame extends EventTarget {
     return Math.max(1, Math.round(earned));
   }
 
-  buy(kind: DeviceKind): boolean {
-    if (kind === "site") return this.unlockNextSite();
-    if (kind === "internet") return false;
-
-    const cost = this.costFor(kind);
-    if (this.packets < cost) return false;
+  buyModel(modelId: string): boolean {
+    const model = this.modelById(modelId);
+    if (!model || model.version !== 1 || this.packets < model.cost || !this.canPlaceKind(model.kind)) return false;
 
     const site = this.nextPlacementSite();
-    const placement = this.nextPlacementFor(site.id, kind);
-    this.packets -= cost;
-    this.addDevice(kind, this.nameFor(kind), site.id, placement.x, placement.y, true);
-    this.rebuildTopology();
+    const placement = this.nextPlacementFor(site.id, model.kind);
+    this.packets -= model.cost;
+    this.addDevice(model.kind, this.nameFor(model), site.id, placement.x, placement.y, false, true, model.version);
+    this.updateOnlineState();
     this.updateMilestones();
     this.emit();
     return true;
   }
 
-  upgrade(id: string): boolean {
-    const device = this.devices.find((item) => item.id === id);
-    if (!device) return false;
+  beginReplacement(modelId: string): boolean {
+    const model = this.modelById(modelId);
+    if (!model || model.version <= 1 || this.packets < model.cost) return false;
 
-    const cost = this.upgradeCost(device);
-    if (this.packets < cost) return false;
+    this.replacement = {
+      modelId: model.id,
+      kind: model.kind,
+      version: model.version,
+      name: model.name,
+    };
+    this.linkPaint = { enabled: false };
+    this.emit();
+    return true;
+  }
 
-    this.packets -= cost;
-    device.level += 1;
-    device.throughput *= device.kind === "workstation" ? 1.55 : 1.36;
-    device.packetValue += Math.ceil(device.packetValue * 0.25);
-    device.routingCapacity = this.routingCapacityFor(device);
-    device.maxLinks = this.maxLinksFor(device);
-    this.rebuildTopology();
+  cancelReplacement(): void {
+    this.replacement = undefined;
+    this.emit();
+  }
+
+  replaceDevice(deviceId: string): boolean {
+    if (!this.replacement) return false;
+    const model = this.modelById(this.replacement.modelId);
+    const device = this.devices.find((item) => item.id === deviceId && item.kind === this.replacement?.kind);
+    if (!model || !device || this.packets < model.cost || (device.version ?? 1) >= model.version) return false;
+
+    this.packets -= model.cost;
+    this.applyModel(device, model);
+    device.name = model.name;
+    this.replacement = undefined;
+    this.updateOnlineState();
+    this.recalculateLinkLoads();
     this.updateMilestones();
     this.emit();
     return true;
@@ -254,22 +283,84 @@ export class NetworkGame extends EventTarget {
     device.y = this.clamp(y, 0.12, 0.88);
   }
 
-  attachDevice(deviceId: string, parentId: string): boolean {
-    const device = this.devices.find((item) => item.id === deviceId && item.movable);
-    const parent = this.devices.find((item) => item.id === parentId);
-    if (!device || !parent || device.id === parent.id || !this.canAttach(device, parent) || !this.hasAvailablePortsForAttach(device, parent)) return false;
+  setLinkPaintEnabled(enabled: boolean): void {
+    this.linkPaint = { enabled };
+    if (enabled) this.replacement = undefined;
+    this.emit();
+  }
 
-    device.parentId = parent.id;
-    device.siteId = parent.siteId;
-    this.rebuildTopology();
+  handleLinkPaintClick(deviceId: string): boolean {
+    if (!this.linkPaint.enabled) return false;
+
+    if (!this.linkPaint.fromId) {
+      this.linkPaint = { enabled: true, fromId: deviceId, message: "Select another node" };
+      this.emit();
+      return true;
+    }
+
+    const fromId = this.linkPaint.fromId;
+    const existing = this.findLink(fromId, deviceId);
+    if (existing) {
+      this.removeLink(existing.id);
+      this.linkPaint = { enabled: true, message: "Link removed" };
+      this.emit();
+      return true;
+    }
+
+    const result = this.canCreateLink(fromId, deviceId);
+    if (!result.ok) {
+      this.linkPaint = { enabled: true, fromId, message: result.reason };
+      this.emit();
+      return false;
+    }
+
+    this.createLink(fromId, deviceId);
+    this.linkPaint = { enabled: true, message: "Link painted" };
     this.emit();
     return true;
   }
 
-  canAttachTo(deviceId: string, parentId: string): boolean {
-    const device = this.devices.find((item) => item.id === deviceId && item.movable);
-    const parent = this.devices.find((item) => item.id === parentId);
-    return Boolean(device && parent && device.id !== parent.id && this.canAttach(device, parent) && this.hasAvailablePortsForAttach(device, parent));
+  canCreateLink(fromId: string, toId: string): { ok: boolean; reason?: string } {
+    const from = this.devices.find((device) => device.id === fromId);
+    const to = this.devices.find((device) => device.id === toId);
+    if (!from || !to) return { ok: false, reason: "Missing node" };
+    if (from.id === to.id) return { ok: false, reason: "Pick a different node" };
+    if (this.findLink(from.id, to.id)) return { ok: false, reason: "Link already exists" };
+    if (!this.canAttach(from, to)) return { ok: false, reason: "Incompatible nodes" };
+    if (!this.hasFreePort(from) || !this.hasFreePort(to)) return { ok: false, reason: "No free ports" };
+    return { ok: true };
+  }
+
+  createLink(fromId: string, toId: string): boolean {
+    const result = this.canCreateLink(fromId, toId);
+    if (!result.ok) return false;
+
+    const baseCapacity = this.baseCapacityFor(fromId, toId);
+    const link: Link = {
+      id: `link-${this.nextLinkId++}`,
+      fromId,
+      toId,
+      level: 1,
+      baseCapacity,
+      capacity: baseCapacity,
+      load: 0,
+    };
+    link.capacity = this.capacityFor(link);
+    this.links.push(link);
+    this.updateOnlineState();
+    this.recalculateLinkLoads();
+    this.updateMilestones();
+    return true;
+  }
+
+  removeLink(id: string): boolean {
+    const before = this.links.length;
+    this.links = this.links.filter((link) => link.id !== id);
+    if (this.links.length === before) return false;
+
+    this.updateOnlineState();
+    this.recalculateLinkLoads();
+    return true;
   }
 
   deviceMetrics(id: string): DeviceMetrics | undefined {
@@ -282,19 +373,20 @@ export class NetworkGame extends EventTarget {
     const demandRange = this.consumerDemandRangeFor(device);
     const producedTraffic = this.producerOutputFor(device);
     const activeTraffic = device.routingLoad + connectedLinks.reduce((sum, link) => sum + link.load, 0);
-    const parent = this.devices.find((item) => item.id === device.parentId);
     const connectedNames = connectedLinks.map((link) => {
       const otherId = link.fromId === id ? link.toId : link.fromId;
       return this.devices.find((item) => item.id === otherId)?.name ?? "Unknown";
     });
+    const nextModel = this.nextModelFor(device);
 
     return {
       id: device.id,
       name: device.name,
       kind: device.kind,
-      level: device.level,
-      upgradeCost: this.upgradeCost(device),
-      canUpgrade: this.packets >= this.upgradeCost(device),
+      version: device.version,
+      modelName: this.modelNameFor(device),
+      nextReplacementCost: nextModel?.cost,
+      canReplace: Boolean(nextModel && this.packets >= nextModel.cost),
       demandTraffic,
       demandMinTraffic: demandRange.min,
       demandMaxTraffic: demandRange.max,
@@ -303,10 +395,9 @@ export class NetworkGame extends EventTarget {
       routingCapacity: device.routingCapacity,
       routingOverloaded: device.routingCapacity > 0 && device.routingLoad > device.routingCapacity,
       maxLinks: device.maxLinks,
-      clickValue: activeTraffic > 0 ? device.packetValue * device.level * this.networkEfficiency : 0,
+      clickValue: activeTraffic > 0 ? device.packetValue * this.networkEfficiency : 0,
       connectedLinks: connectedLinks.length,
       overloadedLinks: connectedLinks.filter((link) => link.load > link.capacity).length,
-      parentName: parent?.name,
       connectedNames,
     };
   }
@@ -324,12 +415,9 @@ export class NetworkGame extends EventTarget {
       sites: this.sites.map((site) => ({ ...site })),
       purchases: this.purchases,
       milestones: [...this.milestones],
+      linkPaint: { ...this.linkPaint },
+      replacement: this.replacement ? { ...this.replacement } : undefined,
     };
-  }
-
-  upgradeCost(device: Device): number {
-    if (device.kind === "internet") return Math.round(260 * 1.85 ** (device.level - 1));
-    return Math.round(this.costFor(device.kind) * (0.8 + device.level * 0.85));
   }
 
   linkUpgradeCost(link: Link): number {
@@ -367,138 +455,170 @@ export class NetworkGame extends EventTarget {
   }
 
   private get purchases(): Purchase[] {
-    return (["workstation", "switch", "router", "server", "firewall", "site"] as DeviceKind[]).map((kind) => ({
-      id: kind,
-      label: kind === "site" ? "Open Site" : `Add ${this.title(kind)}`,
-      description: this.description(kind),
-      cost: this.costFor(kind),
-      enabled: this.packets >= this.costFor(kind) && this.canBuy(kind),
-      visible: this.isVisible(kind),
-    }));
-  }
-
-  private canBuy(kind: DeviceKind): boolean {
-    if (kind === "site") return this.sites.some((site) => !site.unlocked);
-    if (kind === "server") return this.devices.some((device) => device.kind === "switch") && this.canPlaceKind(kind);
-    if (kind === "firewall") return this.devices.length >= 5 && this.canPlaceKind(kind);
-    return this.canPlaceKind(kind);
-  }
-
-  private isVisible(kind: DeviceKind): boolean {
-    if (kind === "server") return this.devices.length >= 4;
-    if (kind === "firewall") return this.devices.length >= 5;
-    if (kind === "site") return this.devices.length >= 7;
-    return true;
-  }
-
-  private costFor(kind: DeviceKind): number {
-    if (kind === "site") {
-      const unlockedSites = this.sites.filter((site) => site.unlocked).length;
-      return Math.round(DEVICE_COST.site * unlockedSites ** 1.8);
-    }
-
-    const owned = this.devices.filter((device) => device.kind === kind).length;
-    return Math.round(DEVICE_COST[kind] * 1.52 ** owned);
-  }
-
-  private unlockNextSite(): boolean {
-    const site = this.sites.find((item) => !item.unlocked);
-    if (!site) return false;
-
-    const cost = this.costFor("site");
-    if (this.packets < cost) return false;
-
-    this.packets -= cost;
-    site.unlocked = true;
-    this.addDevice("router", `${site.name} Edge`, site.id, site.x, site.y, true);
-    this.rebuildTopology();
-    this.milestones.unshift(`${site.name} online`);
-    this.emit();
-    return true;
-  }
-
-  private rebuildTopology(): void {
-    const existing = new Map(this.links.map((link) => [this.linkKey(link.fromId, link.toId), link]));
-    const planned = new Map<string, Link>();
-    const linkCounts = new Map<string, number>();
-    const deviceById = new Map(this.devices.map((device) => [device.id, device]));
-    const plannedLinkExists = (fromId: string, toId: string) => planned.has(this.linkKey(fromId, toId));
-    const hasPort = (deviceId: string) => {
-      const device = deviceById.get(deviceId);
-      if (!device || device.maxLinks <= 0) return true;
-      return (linkCounts.get(deviceId) ?? 0) < device.maxLinks;
-    };
-    const add = (fromId?: string, toId?: string, baseCapacity = 8): boolean => {
-      if (!fromId || !toId || fromId === toId) return false;
-      const key = this.linkKey(fromId, toId);
-      if (planned.has(key)) return true;
-      if (!hasPort(fromId) || !hasPort(toId)) return false;
-      const prior = existing.get(key);
-      const link = prior ?? {
-        id: `link-${this.nextLinkId++}`,
-        fromId,
-        toId,
-        level: 1,
-        baseCapacity,
-        capacity: baseCapacity,
-        load: 0,
+    return MODEL_CATALOG.map((model) => {
+      const action: ShopAction = model.version === 1 ? "add" : "replace";
+      return {
+        id: model.id,
+        kind: model.kind,
+        version: model.version,
+        action,
+        label: action === "add" ? `Add ${model.name}` : `Buy ${model.name}`,
+        description: this.modelDescription(model),
+        cost: model.cost,
+        enabled: this.packets >= model.cost && (action === "add" ? this.canPlaceKind(model.kind) : this.canReplaceWith(model)),
+        visible: action === "add" || this.devices.some((device) => device.kind === model.kind && device.version < model.version),
+        selected: this.replacement?.modelId === model.id,
       };
-      link.baseCapacity = Math.max(link.baseCapacity, baseCapacity);
-      link.capacity = this.capacityFor(link);
-      planned.set(key, link);
-      linkCounts.set(fromId, (linkCounts.get(fromId) ?? 0) + 1);
-      linkCounts.set(toId, (linkCounts.get(toId) ?? 0) + 1);
-      return true;
-    };
-    const unique = (devices: Array<Device | undefined>) => {
-      const seen = new Set<string>();
-      return devices.filter((device): device is Device => {
-        if (!device || seen.has(device.id)) return false;
-        seen.add(device.id);
-        return true;
-      });
-    };
-    const connectToFirst = (device: Device, parents: Array<Device | undefined>, baseCapacity: number) => {
-      for (const parent of unique(parents)) {
-        if (plannedLinkExists(device.id, parent.id)) return;
-        if (this.canAttach(device, parent) && add(device.id, parent.id, baseCapacity)) return;
-      }
-    };
+    });
+  }
 
-    for (const site of this.sites.filter((item) => item.unlocked)) {
-      const siteDevices = this.devices.filter((device) => device.siteId === site.id && device.kind !== "internet");
-      const routers = siteDevices.filter((device) => device.kind === "router");
-      const router = routers[0];
-      const switches = siteDevices.filter((device) => device.kind === "switch");
-      const primarySwitch = switches[0];
-      const firewall = siteDevices.find((device) => device.kind === "firewall");
-      const internet = this.devices.find((device) => device.kind === "internet");
+  private canReplaceWith(model: DeviceModel): boolean {
+    return this.devices.some((device) => device.kind === model.kind && device.version < model.version);
+  }
 
-      switches.forEach((device) => connectToFirst(device, [this.preferredParent(device, ["switch", "router"]), router, primarySwitch], 14));
-      siteDevices
-        .filter((device) => device.kind === "firewall")
-        .forEach((device) => connectToFirst(device, [this.preferredParent(device, ["router"]), router], 10));
-      routers.slice(1).forEach((device) => connectToFirst(device, [this.preferredParent(device, ["router"]), router], 18));
-      siteDevices
-        .filter((device) => device.kind === "workstation")
-        .forEach((device) => connectToFirst(device, [this.preferredParent(device, ["switch", "router"]), primarySwitch, ...switches, router], 4));
-      siteDevices
-        .filter((device) => device.kind === "server")
-        .forEach((device) => connectToFirst(device, [this.preferredParent(device, ["switch", "router"]), primarySwitch, ...switches, router], 10));
+  private modelDescription(model: DeviceModel): string {
+    const traffic = model.kind === "workstation" ? `${model.traffic}/s demand` : model.kind === "server" ? `${model.traffic}/s output` : "No traffic";
+    return `V${model.version} - ${traffic} - ${model.routingCapacity}/s routing - ${model.maxLinks} ports`;
+  }
 
-      if (firewall && internet) {
-        add(firewall.id, internet.id, 9);
-      }
+  private canPlaceKind(kind: VersionedDeviceKind): boolean {
+    return Boolean(kind);
+  }
+
+  private nextPlacementSite(): Site {
+    const openSites = this.sites.filter((site) => site.unlocked);
+    return openSites[this.devices.filter((device) => device.kind !== "internet").length % openSites.length];
+  }
+
+  private nextPlacementFor(siteId: string, kind: DeviceKind): { x: number; y: number } {
+    const site = this.sites.find((item) => item.id === siteId)!;
+    const siteDevices = this.devices.filter((device) => device.siteId === siteId && device.kind === kind).length;
+    const roleOffsets: Record<DeviceKind, { angle: number; radius: number }> = {
+      workstation: { angle: Math.PI, radius: 0.18 },
+      switch: { angle: Math.PI * 1.55, radius: 0.12 },
+      router: { angle: 0, radius: 0.04 },
+      server: { angle: Math.PI * 0.55, radius: 0.16 },
+      firewall: { angle: Math.PI * 0.1, radius: 0.17 },
+      internet: { angle: Math.PI * 1.5, radius: 0.24 },
+      site: { angle: 0, radius: 0 },
+    };
+    const role = roleOffsets[kind];
+    const angle = role.angle + siteDevices * 0.72;
+    const radius = role.radius + Math.floor(siteDevices / 4) * 0.045;
+    return {
+      x: this.clamp(site.x + Math.cos(angle) * radius, 0.08, 0.86),
+      y: this.clamp(site.y + Math.sin(angle) * radius, 0.16, 0.84),
+    };
+  }
+
+  private addDevice(kind: DeviceKind, name: string, siteId: string, x: number, y: number, online: boolean, movable = true, version = 1): Device {
+    const device: Device = {
+      id: `device-${this.nextId++}`,
+      kind,
+      name,
+      siteId,
+      x,
+      y,
+      throughput: 0,
+      packetValue: 0,
+      version,
+      routingCapacity: 0,
+      routingLoad: 0,
+      maxLinks: 0,
+      online,
+      movable,
+    };
+    if (this.isVersionedKind(kind)) {
+      this.applyModel(device, this.modelFor(kind, version));
+    } else {
+      const stats = SPECIAL_STATS[kind];
+      device.throughput = stats.throughput;
+      device.packetValue = stats.packetValue;
+      device.routingCapacity = stats.routingCapacity;
+      device.maxLinks = stats.maxLinks;
+      device.version = stats.version;
+    }
+    this.devices.push(device);
+    return device;
+  }
+
+  private applyModel(device: Device, model: DeviceModel): void {
+    device.modelId = model.id;
+    device.version = model.version;
+    device.throughput = model.traffic;
+    device.packetValue = model.packetValue;
+    device.routingCapacity = model.routingCapacity;
+    device.maxLinks = model.maxLinks;
+  }
+
+  private modelFor(kind: VersionedDeviceKind, version: number): DeviceModel {
+    return MODEL_CATALOG.find((model) => model.kind === kind && model.version === version)!;
+  }
+
+  private modelById(id: string): DeviceModel | undefined {
+    return MODEL_CATALOG.find((model) => model.id === id);
+  }
+
+  private nextModelFor(device: Device): DeviceModel | undefined {
+    if (!this.isVersionedKind(device.kind)) return undefined;
+    return MODEL_CATALOG.find((model) => model.kind === device.kind && model.version === device.version + 1);
+  }
+
+  private modelNameFor(device: Device): string {
+    if (!this.isVersionedKind(device.kind)) return this.title(device.kind);
+    return this.modelById(device.modelId ?? "")?.name ?? this.title(device.kind);
+  }
+
+  private isVersionedKind(kind: DeviceKind): kind is VersionedDeviceKind {
+    return kind === "workstation" || kind === "switch" || kind === "router" || kind === "server";
+  }
+
+  private nameFor(model: DeviceModel): string {
+    const owned = this.devices.filter((device) => device.kind === model.kind).length + 1;
+    return `${model.name} ${owned}`;
+  }
+
+  private canAttach(first: Device, second: Device): boolean {
+    if (first.kind === "site" || second.kind === "site") return false;
+    if (first.kind === "internet" || second.kind === "internet") {
+      return first.kind === "firewall" || second.kind === "firewall";
     }
 
-    const hqRouter = this.primaryRouter("hq");
-    this.sites.filter((site) => site.unlocked && site.id !== "hq").forEach((site) => {
-      add(this.primaryRouter(site.id)?.id, hqRouter?.id, 16);
-    });
+    const pair = new Set<DeviceKind>([first.kind, second.kind]);
+    if (pair.has("firewall")) return pair.has("router");
+    if (first.kind === "router" && second.kind === "router") return true;
+    if (pair.has("router") && pair.has("switch")) return true;
+    if (pair.has("switch") && pair.has("switch")) return true;
+    if (pair.has("workstation")) return pair.has("switch") || pair.has("router");
+    if (pair.has("server")) return pair.has("switch") || pair.has("router");
+    return false;
+  }
 
-    this.links = [...planned.values()];
-    this.updateOnlineState();
-    this.recalculateLinkLoads();
+  private hasFreePort(device: Device): boolean {
+    if (device.maxLinks <= 0) return false;
+    const connectedLinks = this.links.filter((link) => link.fromId === device.id || link.toId === device.id);
+    return connectedLinks.length < device.maxLinks;
+  }
+
+  private baseCapacityFor(fromId: string, toId: string): number {
+    const from = this.devices.find((device) => device.id === fromId);
+    const to = this.devices.find((device) => device.id === toId);
+    if (from?.kind === "internet" || to?.kind === "internet") return 9;
+    if (from?.kind === "router" && to?.kind === "router") return 18;
+    if (from?.kind === "router" || to?.kind === "router") return 14;
+    if (from?.kind === "server" || to?.kind === "server") return 10;
+    return 6;
+  }
+
+  private updateOnlineState(): void {
+    this.devices.forEach((device) => {
+      if (device.kind === "internet") {
+        device.online = true;
+        return;
+      }
+
+      device.online = this.links.some((link) => link.fromId === device.id || link.toId === device.id);
+    });
   }
 
   private recalculateLinkLoads(): void {
@@ -623,7 +743,7 @@ export class NetworkGame extends EventTarget {
   private consumerDemandRangeFor(device: Device): { min: number; max: number } {
     if (device.kind !== "workstation") return { min: 0, max: 0 };
 
-    const baseDemand = device.throughput * device.level;
+    const baseDemand = device.throughput;
     return {
       min: baseDemand * 0.5,
       max: baseDemand * 1.65,
@@ -636,7 +756,7 @@ export class NetworkGame extends EventTarget {
   }
 
   private producerOutputFor(device: Device): number {
-    if (device.kind === "server") return device.throughput * device.level;
+    if (device.kind === "server") return device.throughput;
     if (device.kind === "internet") return device.routingCapacity;
     return 0;
   }
@@ -649,183 +769,23 @@ export class NetworkGame extends EventTarget {
     return device.routingLoad + linkTraffic;
   }
 
-  private routingCapacityFor(device: Device): number {
-    return Math.round(ROUTING_CAPACITY[device.kind] * device.level ** 1.6 * 10) / 10;
-  }
-
-  private maxLinksFor(device: Device): number {
-    if (device.kind === "router") return BASE_MAX_LINKS.router + device.level - 1;
-    if (device.kind === "switch") return BASE_MAX_LINKS.switch + (device.level - 1) * 3;
-    return BASE_MAX_LINKS[device.kind];
-  }
-
-  private canPlaceKind(kind: DeviceKind): boolean {
-    if (kind === "internet" || kind === "site") return false;
-
-    const site = this.nextPlacementSite();
-    const siteDevices = this.devices.filter((device) => device.siteId === site.id && device.kind !== "internet");
-    const routers = siteDevices.filter((device) => device.kind === "router");
-    const switches = siteDevices.filter((device) => device.kind === "switch");
-    const possibleParents: Record<DeviceKind, Device[]> = {
-      workstation: [...switches, ...routers],
-      switch: [...switches, ...routers],
-      router: routers,
-      server: [...switches, ...routers],
-      firewall: routers,
-      internet: [],
-      site: [],
-    };
-
-    if (kind === "switch") return possibleParents.switch.length > 0;
-    return possibleParents[kind].some((parent) => this.hasFreePort(parent));
-  }
-
-  private nextPlacementSite(): Site {
-    const openSites = this.sites.filter((site) => site.unlocked);
-    return openSites[this.devices.filter((device) => device.kind !== "internet").length % openSites.length];
-  }
-
-  private nextPlacementFor(siteId: string, kind: DeviceKind): { x: number; y: number } {
-    const site = this.sites.find((item) => item.id === siteId)!;
-    const siteDevices = this.devices.filter((device) => device.siteId === siteId && device.kind === kind).length;
-    const roleOffsets: Record<DeviceKind, { angle: number; radius: number }> = {
-      workstation: { angle: Math.PI, radius: 0.18 },
-      switch: { angle: Math.PI * 1.55, radius: 0.12 },
-      router: { angle: 0, radius: 0.02 },
-      server: { angle: Math.PI * 0.55, radius: 0.16 },
-      firewall: { angle: Math.PI * 0.1, radius: 0.17 },
-      internet: { angle: Math.PI * 1.5, radius: 0.24 },
-      site: { angle: 0, radius: 0 },
-    };
-    const role = roleOffsets[kind];
-    const angle = role.angle + siteDevices * 0.72;
-    const radius = role.radius + Math.floor(siteDevices / 4) * 0.045;
-    return {
-      x: this.clamp(site.x + Math.cos(angle) * radius, 0.08, 0.86),
-      y: this.clamp(site.y + Math.sin(angle) * radius, 0.16, 0.84),
-    };
-  }
-
-  private addDevice(kind: DeviceKind, name: string, siteId: string, x: number, y: number, online: boolean, movable = true): Device {
-    const device = {
-      id: `device-${this.nextId++}`,
-      kind,
-      name,
-      siteId,
-      x,
-      y,
-      throughput: DEVICE_OUTPUT[kind],
-      packetValue: PACKET_VALUE[kind],
-      level: 1,
-      routingCapacity: ROUTING_CAPACITY[kind],
-      routingLoad: 0,
-      maxLinks: BASE_MAX_LINKS[kind],
-      online,
-      movable,
-    };
-    this.devices.push(device);
-    return device;
-  }
-
-  private primaryRouter(siteId: string): Device | undefined {
-    return this.devices.find((device) => device.siteId === siteId && device.kind === "router");
-  }
-
-  private preferredParent(device: Device, allowedKinds: DeviceKind[]): Device | undefined {
-    const parent = this.devices.find((item) => item.id === device.parentId);
-    if (parent && this.canAttach(device, parent) && allowedKinds.includes(parent.kind)) return parent;
-    return undefined;
-  }
-
-  private canAttach(device: Device, parent: Device): boolean {
-    if (parent.kind === "internet" || parent.kind === "site") return false;
-    if (device.kind === "internet" || device.kind === "site") return false;
-    if (device.kind === "router") return parent.kind === "router";
-    if (device.kind === "switch") return parent.kind === "router" || parent.kind === "switch";
-    if (device.kind === "workstation" || device.kind === "server") return parent.kind === "switch" || parent.kind === "router";
-    if (device.kind === "firewall") return parent.kind === "router";
-    return false;
-  }
-
-  private hasFreePort(device: Device): boolean {
-    if (device.maxLinks <= 0) return true;
-    const connectedLinks = this.links.filter((link) => link.fromId === device.id || link.toId === device.id);
-    return connectedLinks.length < device.maxLinks;
-  }
-
-  private hasAvailablePortsForAttach(device: Device, parent: Device): boolean {
-    const linkAlreadyExists = Boolean(this.findLink(device.id, parent.id));
-    if (linkAlreadyExists) return true;
-
-    const portAvailable = (target: Device) => {
-      if (target.maxLinks <= 0) return true;
-      const connectedLinks = this.links.filter((link) => link.fromId === target.id || link.toId === target.id);
-      const replacingCurrentParent = target.id === device.id && connectedLinks.some((link) => {
-        const otherId = link.fromId === device.id ? link.toId : link.fromId;
-        return otherId === device.parentId;
-      });
-      return connectedLinks.length - (replacingCurrentParent ? 1 : 0) < target.maxLinks;
-    };
-
-    return portAvailable(device) && portAvailable(parent);
-  }
-
-  private updateOnlineState(): void {
-    this.devices.forEach((device) => {
-      if (device.kind === "internet") {
-        device.online = true;
-        return;
-      }
-
-      device.online = this.links.some((link) => link.fromId === device.id || link.toId === device.id);
-    });
-  }
-
   private linkKey(fromId: string, toId: string): string {
     return [fromId, toId].sort().join(":");
-  }
-
-  private nameFor(kind: DeviceKind): string {
-    const names: Record<DeviceKind, string[]> = {
-      workstation: ["Helpdesk PC", "Monitoring Laptop", "Accounting PC"],
-      switch: ["Access Switch", "PoE Switch", "Core Switch"],
-      router: ["WAN Router", "Edge Router", "Transit Router"],
-      server: ["File Server", "App Server", "Metrics Server"],
-      firewall: ["Packet Filter", "Next-Gen Firewall", "VPN Gateway"],
-      internet: ["Internet"],
-      site: ["Remote Site"],
-    };
-    const owned = this.devices.filter((device) => device.kind === kind).length;
-    return names[kind][owned % names[kind].length];
   }
 
   private title(kind: DeviceKind): string {
     return kind[0].toUpperCase() + kind.slice(1);
   }
 
-  private description(kind: DeviceKind): string {
-    const descriptions: Record<DeviceKind, string> = {
-      workstation: "More users create more packets.",
-      switch: "Adds many local ports for edge devices.",
-      router: "Routes segments, but has few local ports.",
-      server: "Produces local service traffic for users.",
-      firewall: "Lets users reach the internet safely.",
-      internet: "Produces external traffic for users.",
-      site: "Expands the topology to another location.",
-    };
-    return descriptions[kind];
-  }
-
   private updateMilestones(): void {
-    const unlockedSites = this.sites.filter((site) => site.unlocked).length;
     const overloadedLinks = this.links.some((link) => link.load > link.capacity);
     const next = [
+      this.links.length >= 1 ? "First painted link" : "",
+      this.packetRoutes().length > 0 ? "First packets routed" : "",
       this.devices.length >= 5 ? "Small office network" : "",
       this.devices.some((device) => device.kind === "server") ? "Services hosted in-house" : "",
-      this.devices.some((device) => device.kind === "firewall") ? "Internet edge secured" : "",
       overloadedLinks ? "Traffic bottleneck detected" : "",
-      unlockedSites >= 2 ? "Multi-site routing active" : "",
-      unlockedSites >= 3 ? "Regional backbone online" : "",
+      this.devices.some((device) => device.version >= 3) ? "Business-grade hardware installed" : "",
     ].find((milestone) => milestone && !this.milestones.includes(milestone));
 
     if (next && next !== this.lastMilestone) {

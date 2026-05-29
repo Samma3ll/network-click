@@ -32,13 +32,14 @@ export class NetworkScene extends Phaser.Scene {
   create(): void {
     this.cameras.main.setRoundPixels(true);
     this.links = this.add.graphics();
+    this.createDeviceTextures();
 
     this.network.addEventListener("change", () => {
       this.syncTopology();
       this.hud.render();
     });
     this.network.addEventListener("stats", () => {
-      this.updateUpgradeAffordances();
+      this.updateNodeAffordances();
     });
 
     this.scale.on("resize", () => this.syncTopology());
@@ -81,17 +82,17 @@ export class NetworkScene extends Phaser.Scene {
 
       const levelLabel = node.getData("levelLabel") as Phaser.GameObjects.Text | undefined;
       const ring = node.getData("ring") as Phaser.GameObjects.Arc | undefined;
-      levelLabel?.setText(device.kind === "internet" ? "WAN" : `L${device.level}`);
+      levelLabel?.setText(device.kind === "internet" ? "WAN" : `V${device.version}`);
       if (ring) {
         const overloaded = device.routingCapacity > 0 && device.routingLoad > device.routingCapacity;
         ring.setStrokeStyle(overloaded ? 3 : 1, overloaded ? 0xff7b6e : DEVICE_COLORS[device.kind], overloaded ? 0.95 : 0.35);
       }
       node.setPosition(position.x, position.y);
-      node.setScale(1 + device.level * 0.035);
+      node.setScale(1 + device.version * 0.035);
       node.setAlpha(device.online ? 1 : 0.45);
     });
 
-    this.updateUpgradeAffordances(snapshot);
+    this.updateNodeAffordances(snapshot);
     this.drawLinks(snapshot.links, snapshot.devices);
   }
 
@@ -100,8 +101,9 @@ export class NetworkScene extends Phaser.Scene {
     const ring = this.add.circle(0, 0, radius + 7, DEVICE_COLORS[device.kind], 0.12);
     ring.setStrokeStyle(1, DEVICE_COLORS[device.kind], 0.35);
 
-    const body = this.add.circle(0, 0, radius, DEVICE_COLORS[device.kind], 0.9);
-    body.setStrokeStyle(2, 0x071113, 0.85);
+    const body = this.add.image(0, 0, `node-${device.kind}`);
+    body.setDisplaySize(radius * 2.25, radius * 2.25);
+    body.setTint(DEVICE_COLORS[device.kind]);
 
     const label = this.add.text(0, radius + 14, device.name, {
       fontFamily: "Inter, system-ui, sans-serif",
@@ -112,7 +114,7 @@ export class NetworkScene extends Phaser.Scene {
     label.setOrigin(0.5, 0);
     label.setResolution(2);
 
-    const level = this.add.text(0, -radius - 18, device.kind === "internet" ? "WAN" : `L${device.level}`, {
+    const level = this.add.text(0, -radius - 18, device.kind === "internet" ? "WAN" : `V${device.version}`, {
       fontFamily: "Inter, system-ui, sans-serif",
       fontSize: "11px",
       color: "#9fb8b4",
@@ -121,15 +123,14 @@ export class NetworkScene extends Phaser.Scene {
     level.setOrigin(0.5);
     level.setResolution(2);
 
-    const upgradeHalo = this.add.circle(17, -radius - 18, 6, 0xeaffaf, 0.16);
-    const upgradeChevron = this.add.triangle(17, -radius - 20, 0, 7, 5, 0, 10, 7, 0xeaffaf, 0.95);
-    upgradeChevron.setOrigin(0.5);
-    const upgradeIcon = this.add.container(0, 0, [upgradeHalo, upgradeChevron]);
-    upgradeIcon.setVisible(false);
+    const actionHalo = this.add.circle(17, -radius - 18, 6, 0xeaffaf, 0.16);
+    const actionDot = this.add.circle(17, -radius - 18, 3.5, 0xeaffaf, 0.95);
+    const actionIcon = this.add.container(0, 0, [actionHalo, actionDot]);
+    actionIcon.setVisible(false);
 
-    const node = this.add.container(0, 0, [ring, body, label, level, upgradeIcon]);
+    const node = this.add.container(0, 0, [ring, body, label, level, actionIcon]);
     node.setData("levelLabel", level);
-    node.setData("upgradeIcon", upgradeIcon);
+    node.setData("actionIcon", actionIcon);
     node.setData("ring", ring);
     node.setData("kind", device.kind);
     node.setSize((radius + 12) * 2, (radius + 28) * 2);
@@ -144,23 +145,95 @@ export class NetworkScene extends Phaser.Scene {
       this.network.moveDevice(device.id, ...this.toWorld(dragX, dragY));
       const snapshot = this.network.snapshot();
       this.drawLinks(snapshot.links, snapshot.devices);
-      this.highlightDropTarget(device.id, node.x, node.y);
     });
     node.on("dragend", () => {
       const moved = this.dragStart ? Phaser.Math.Distance.Between(this.dragStart.x, this.dragStart.y, node.x, node.y) > 5 : false;
-      const dropTarget = this.findDropTarget(device.id, node.x, node.y);
-      if (dropTarget) {
-        this.network.attachDevice(device.id, dropTarget);
-      }
       this.dragStart = undefined;
       this.suppressNextClick = moved;
-      this.clearDropHighlights();
       this.destroyMetricsPopup();
       this.syncTopology();
     });
     node.on("pointerover", () => this.tweens.add({ targets: node, scale: node.scale * 1.08, duration: 110 }));
-    node.on("pointerout", () => this.tweens.add({ targets: node, scale: 1 + device.level * 0.035, duration: 110 }));
+    node.on("pointerout", () => this.tweens.add({ targets: node, scale: 1 + device.version * 0.035, duration: 110 }));
     return node;
+  }
+
+  private createDeviceTextures(): void {
+    const draw = (key: string, paint: (graphics: Phaser.GameObjects.Graphics) => void) => {
+      if (this.textures.exists(key)) return;
+      const graphics = this.add.graphics();
+      paint(graphics);
+      graphics.generateTexture(key, 64, 64);
+      graphics.destroy();
+    };
+
+    draw("node-workstation", (g) => {
+      g.fillStyle(0xffffff, 1);
+      g.fillRoundedRect(13, 15, 38, 26, 4);
+      g.fillRect(27, 41, 10, 7);
+      g.fillRoundedRect(20, 48, 24, 5, 2);
+      g.fillStyle(0x071113, 0.45);
+      g.fillRoundedRect(17, 19, 30, 17, 2);
+    });
+
+    draw("node-switch", (g) => {
+      g.fillStyle(0xffffff, 1);
+      g.fillRoundedRect(10, 22, 44, 20, 5);
+      g.fillStyle(0x071113, 0.55);
+      for (let index = 0; index < 6; index += 1) g.fillRoundedRect(15 + index * 6, 28, 4, 5, 1);
+    });
+
+    draw("node-router", (g) => {
+      g.lineStyle(4, 0xffffff, 1);
+      g.lineBetween(18, 22, 10, 10);
+      g.lineBetween(46, 22, 54, 10);
+      g.fillStyle(0xffffff, 1);
+      g.fillRoundedRect(13, 24, 38, 18, 7);
+      g.fillCircle(24, 33, 2.4);
+      g.fillCircle(32, 33, 2.4);
+      g.fillCircle(40, 33, 2.4);
+    });
+
+    draw("node-server", (g) => {
+      g.fillStyle(0xffffff, 1);
+      g.fillRoundedRect(19, 10, 26, 44, 4);
+      g.fillStyle(0x071113, 0.45);
+      g.fillRoundedRect(24, 17, 16, 5, 2);
+      g.fillRoundedRect(24, 28, 16, 5, 2);
+      g.fillRoundedRect(24, 39, 16, 5, 2);
+      g.fillStyle(0xffffff, 0.95);
+      g.fillCircle(39, 49, 2.5);
+    });
+
+    draw("node-firewall", (g) => {
+      g.fillStyle(0xffffff, 1);
+      g.beginPath();
+      g.moveTo(32, 8);
+      g.lineTo(49, 16);
+      g.lineTo(45, 42);
+      g.lineTo(32, 56);
+      g.lineTo(19, 42);
+      g.lineTo(15, 16);
+      g.closePath();
+      g.fillPath();
+      g.fillStyle(0x071113, 0.35);
+      g.fillRect(24, 28, 16, 5);
+      g.fillRect(30, 18, 5, 24);
+    });
+
+    draw("node-internet", (g) => {
+      g.fillStyle(0xffffff, 1);
+      g.fillCircle(24, 33, 12);
+      g.fillCircle(36, 28, 14);
+      g.fillCircle(44, 37, 10);
+      g.fillRoundedRect(18, 34, 34, 12, 6);
+    });
+
+    draw("node-site", (g) => {
+      g.fillStyle(0xffffff, 1);
+      g.fillTriangle(32, 10, 52, 28, 12, 28);
+      g.fillRoundedRect(17, 28, 30, 24, 3);
+    });
   }
 
   private handleNodeClick(id: string, node: Phaser.GameObjects.Container): void {
@@ -175,6 +248,22 @@ export class NetworkScene extends Phaser.Scene {
     }
 
     this.dragStart = undefined;
+    const snapshot = this.network.snapshot();
+    if (snapshot.replacement) {
+      if (!this.network.replaceDevice(id)) this.showNodeFeedback(node, "wrong node");
+      this.destroyMetricsPopup();
+      return;
+    }
+
+    if (snapshot.linkPaint.enabled) {
+      const before = this.network.snapshot().links.length;
+      const handled = this.network.handleLinkPaintClick(id);
+      const after = this.network.snapshot().links.length;
+      if (!handled && after === before) this.showNodeFeedback(node, this.network.snapshot().linkPaint.message ?? "no link");
+      this.destroyMetricsPopup();
+      return;
+    }
+
     const earned = this.network.clickDevice(id);
     this.showMetricsPopup(id, node);
     if (earned <= 0) return;
@@ -234,11 +323,33 @@ export class NetworkScene extends Phaser.Scene {
     this.metricsPopup.setDepth(50);
   }
 
+  private showNodeFeedback(node: Phaser.GameObjects.Container, text: string): void {
+    const feedback = this.add.text(node.x, node.y - 44, text, {
+      fontFamily: "Inter, system-ui, sans-serif",
+      fontSize: "13px",
+      fontStyle: "700",
+      color: "#ffcf5a",
+    });
+    feedback.setOrigin(0.5);
+    feedback.setResolution(2);
+    feedback.setDepth(60);
+
+    this.tweens.add({
+      targets: feedback,
+      y: feedback.y - 26,
+      alpha: 0,
+      duration: 640,
+      ease: "Cubic.easeOut",
+      onComplete: () => feedback.destroy(),
+    });
+  }
+
   private createMetricsPopup(metrics: DeviceMetrics, nodeX: number, nodeY: number): Phaser.GameObjects.Container {
     const width = 238;
     const lines = [
       metrics.name,
-      `${this.title(metrics.kind)} - level ${metrics.level}`,
+      `${this.title(metrics.kind)} - ${metrics.modelName}`,
+      metrics.kind === "internet" ? "WAN" : `Version ${metrics.version}`,
       metrics.demandTraffic > 0 ? `Consumes: ${this.formatNumber(metrics.demandTraffic)}/s` : "",
       metrics.demandMaxTraffic > 0 ? `Range: ${this.formatNumber(metrics.demandMinTraffic)}-${this.formatNumber(metrics.demandMaxTraffic)}/s` : "",
       metrics.producedTraffic > 0 ? `Produces: ${this.formatNumber(metrics.producedTraffic)}/s` : "",
@@ -247,13 +358,13 @@ export class NetworkScene extends Phaser.Scene {
       metrics.routingOverloaded ? "Device overloaded" : "",
       `Links: ${metrics.connectedLinks}${metrics.overloadedLinks > 0 ? ` (${metrics.overloadedLinks} link overloaded)` : ""}`,
       metrics.maxLinks > 0 ? `Ports: ${metrics.connectedLinks}/${metrics.maxLinks}` : "",
-      metrics.parentName ? `Parent: ${metrics.parentName}` : "",
       metrics.connectedNames.length > 0 ? `Connected: ${metrics.connectedNames.slice(0, 3).join(", ")}` : "",
     ].filter(Boolean);
     const bodyText = lines.slice(1).join("\n");
     const bodyHeight = Math.max(18, (lines.length - 1) * 18);
     const buttonY = 42 + bodyHeight;
-    const height = buttonY + 42;
+    const hasReplacement = metrics.nextReplacementCost !== undefined && metrics.kind !== "internet" && metrics.kind !== "firewall";
+    const height = buttonY + (hasReplacement ? 42 : 14);
     const position = this.popupPosition(nodeX, nodeY, width, height);
     const background = this.add.rectangle(0, 0, width, height, 0x091819, 0.94);
     background.setOrigin(0, 0);
@@ -276,28 +387,6 @@ export class NetworkScene extends Phaser.Scene {
     });
     body.setResolution(2);
 
-    const buttonColor = metrics.canUpgrade ? 0x18352d : 0x162426;
-    const buttonStroke = metrics.canUpgrade ? 0x79e6a2 : 0x3f5a57;
-    const upgradeButton = this.add.rectangle(12, buttonY, width - 24, 28, buttonColor, metrics.canUpgrade ? 0.96 : 0.74);
-    upgradeButton.setOrigin(0, 0);
-    upgradeButton.setStrokeStyle(1, buttonStroke, metrics.canUpgrade ? 0.85 : 0.45);
-    upgradeButton.setInteractive({ useHandCursor: metrics.canUpgrade });
-    upgradeButton.on("pointerdown", () => {
-      if (!metrics.canUpgrade) return;
-      if (this.network.upgrade(metrics.id)) {
-        this.syncTopology();
-        this.refreshMetricsPopup();
-      }
-    });
-
-    const upgradeText = this.add.text(22, buttonY + 7, metrics.canUpgrade ? `Upgrade ${this.formatNumber(metrics.upgradeCost)}` : `Need ${this.formatNumber(metrics.upgradeCost)}`, {
-      fontFamily: "Inter, system-ui, sans-serif",
-      fontSize: "12px",
-      fontStyle: "700",
-      color: metrics.canUpgrade ? "#eaffaf" : "#7f918e",
-    });
-    upgradeText.setResolution(2);
-
     const close = this.add.text(width - 18, 8, "x", {
       fontFamily: "Inter, system-ui, sans-serif",
       fontSize: "12px",
@@ -307,18 +396,43 @@ export class NetworkScene extends Phaser.Scene {
     close.setInteractive({ useHandCursor: true });
     close.on("pointerdown", () => this.destroyMetricsPopup());
 
-    return this.add.container(position.x, position.y, [background, title, body, upgradeButton, upgradeText, close]);
+    const children: Phaser.GameObjects.GameObject[] = [background, title, body, close];
+    if (hasReplacement) {
+      const buttonColor = metrics.canReplace ? 0x18352d : 0x162426;
+      const buttonStroke = metrics.canReplace ? 0x79e6a2 : 0x3f5a57;
+      const replaceButton = this.add.rectangle(12, buttonY, width - 24, 28, buttonColor, metrics.canReplace ? 0.96 : 0.74);
+      replaceButton.setOrigin(0, 0);
+      replaceButton.setStrokeStyle(1, buttonStroke, metrics.canReplace ? 0.85 : 0.45);
+      replaceButton.setInteractive({ useHandCursor: metrics.canReplace });
+      replaceButton.on("pointerdown", () => {
+        if (!metrics.canReplace) return;
+        this.network.beginReplacement(`${metrics.kind}-v${metrics.version + 1}`);
+        this.destroyMetricsPopup();
+      });
+
+      const replaceText = this.add.text(22, buttonY + 7, metrics.canReplace ? `Buy next ${this.formatNumber(metrics.nextReplacementCost ?? 0)}` : `Need ${this.formatNumber(metrics.nextReplacementCost ?? 0)}`, {
+        fontFamily: "Inter, system-ui, sans-serif",
+        fontSize: "12px",
+        fontStyle: "700",
+        color: metrics.canReplace ? "#eaffaf" : "#7f918e",
+      });
+      replaceText.setResolution(2);
+      children.push(replaceButton, replaceText);
+    }
+
+    return this.add.container(position.x, position.y, children);
   }
 
-  private updateUpgradeAffordances(snapshot = this.network.snapshot()): void {
+  private updateNodeAffordances(snapshot = this.network.snapshot()): void {
     snapshot.devices.forEach((device) => {
       const node = this.nodes.get(device.id);
-      const upgradeIcon = node?.getData("upgradeIcon") as Phaser.GameObjects.Container | undefined;
-      if (!upgradeIcon) return;
+      const actionIcon = node?.getData("actionIcon") as Phaser.GameObjects.Container | undefined;
+      if (!actionIcon) return;
 
-      const canUpgrade = snapshot.packets >= this.network.upgradeCost(device);
-      upgradeIcon.setVisible(canUpgrade);
-      upgradeIcon.setAlpha(device.online ? 1 : 0.35);
+      const canReplace = snapshot.replacement?.kind === device.kind && device.version < snapshot.replacement.version;
+      const isPaintSource = snapshot.linkPaint.fromId === device.id;
+      actionIcon.setVisible(Boolean(canReplace || isPaintSource));
+      actionIcon.setAlpha(device.online || canReplace ? 1 : 0.45);
     });
   }
 
@@ -335,23 +449,11 @@ export class NetworkScene extends Phaser.Scene {
     if (clearSelection) this.selectedNodeId = undefined;
   }
 
-  private findDropTarget(sourceId: string, x: number, y: number): string | undefined {
-    let nearest: { id: string; distance: number } | undefined;
-
-    for (const [id, node] of this.nodes) {
-      if (id === sourceId) continue;
-      if (!this.network.canAttachTo(sourceId, id)) continue;
-
-      const distance = Phaser.Math.Distance.Between(x, y, node.x, node.y);
-      if (distance > 58) continue;
-      if (!nearest || distance < nearest.distance) nearest = { id, distance };
-    }
-
-    return nearest?.id;
-  }
-
   private highlightDropTarget(sourceId: string, x: number, y: number): void {
-    const targetId = this.findDropTarget(sourceId, x, y);
+    const targetId = [...this.nodes].find(([id, target]) => {
+      if (id === sourceId) return false;
+      return Phaser.Math.Distance.Between(x, y, target.x, target.y) <= 58 && this.network.canCreateLink(sourceId, id).ok;
+    })?.[0];
     const devices = this.network.snapshot().devices;
 
     for (const [id, node] of this.nodes) {
@@ -365,18 +467,6 @@ export class NetworkScene extends Phaser.Scene {
         const overloaded = Boolean(device && device.routingCapacity > 0 && device.routingLoad > device.routingCapacity);
         ring.setStrokeStyle(overloaded ? 3 : 1, overloaded ? 0xff7b6e : DEVICE_COLORS[node.getData("kind") as Device["kind"]], overloaded ? 0.95 : 0.35);
       }
-    }
-  }
-
-  private clearDropHighlights(): void {
-    const devices = this.network.snapshot().devices;
-
-    for (const [id, node] of this.nodes) {
-      const ring = node.getData("ring") as Phaser.GameObjects.Arc | undefined;
-      if (!ring) continue;
-      const device = devices.find((item) => item.id === id);
-      const overloaded = Boolean(device && device.routingCapacity > 0 && device.routingLoad > device.routingCapacity);
-      ring.setStrokeStyle(overloaded ? 3 : 1, overloaded ? 0xff7b6e : DEVICE_COLORS[node.getData("kind") as Device["kind"]], overloaded ? 0.95 : 0.35);
     }
   }
 
