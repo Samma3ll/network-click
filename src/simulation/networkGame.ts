@@ -136,6 +136,16 @@ const BASE_MAX_LINKS: Record<DeviceKind, number> = {
   site: 0,
 };
 
+const UPGRADE_STEP_BASE_COST: Record<DeviceKind, number> = {
+  workstation: 50,
+  switch: 120,
+  router: 180,
+  server: 260,
+  firewall: 360,
+  internet: 300,
+  site: 0,
+};
+
 const ROUTE_COLORS = {
   internet: 0xeaffaf,
   local: 0x8bd7ff,
@@ -288,6 +298,28 @@ export class NetworkGame extends EventTarget {
       return this.devices.find((item) => item.id === otherId)?.name ?? "Unknown";
     });
 
+    // Find the minimum link capacity in the path from this device to the root (router/firewall/internet)
+    let bottleneck = Infinity;
+    // For workstations, try to find the path to the parent router or server
+    if (device.kind === "workstation" && parent) {
+      const path = this.pathBetween(device.id, parent.id);
+      if (path && path.length > 1) {
+        for (let i = 0; i < path.length - 1; i++) {
+          const link = this.findLink(path[i], path[i + 1]);
+          if (link) bottleneck = Math.min(bottleneck, link.capacity);
+        }
+      }
+    }
+    // If no path or not a workstation, use direct links
+    if (!isFinite(bottleneck) && connectedLinks.length > 0) {
+      bottleneck = Math.min(...connectedLinks.map(l => l.capacity));
+    }
+    if (!isFinite(bottleneck)) bottleneck = device.routingCapacity;
+
+    // Clamp demand and routing to bottleneck
+    const cappedDemand = Math.min(demandTraffic, bottleneck);
+    const cappedRouting = Math.min(device.routingLoad, bottleneck);
+
     return {
       id: device.id,
       name: device.name,
@@ -295,11 +327,11 @@ export class NetworkGame extends EventTarget {
       level: device.level,
       upgradeCost: this.upgradeCost(device),
       canUpgrade: this.packets >= this.upgradeCost(device),
-      demandTraffic,
-      demandMinTraffic: demandRange.min,
-      demandMaxTraffic: demandRange.max,
+      demandTraffic: cappedDemand,
+      demandMinTraffic: Math.min(demandRange.min, bottleneck),
+      demandMaxTraffic: Math.min(demandRange.max, bottleneck),
       producedTraffic,
-      routedTraffic: device.routingLoad,
+      routedTraffic: cappedRouting,
       routingCapacity: device.routingCapacity,
       routingOverloaded: device.routingCapacity > 0 && device.routingLoad > device.routingCapacity,
       maxLinks: device.maxLinks,
@@ -328,8 +360,9 @@ export class NetworkGame extends EventTarget {
   }
 
   upgradeCost(device: Device): number {
-    if (device.kind === "internet") return Math.round(260 * 1.85 ** (device.level - 1));
-    return Math.round(this.costFor(device.kind) * (0.8 + device.level * 0.85));
+    const step = Math.max(1, device.level);
+    const tierCost = (step * (step + 1)) / 2;
+    return Math.round((UPGRADE_STEP_BASE_COST[device.kind] ?? 0) * tierCost);
   }
 
   linkUpgradeCost(link: Link): number {
@@ -510,16 +543,38 @@ export class NetworkGame extends EventTarget {
     });
 
     const routes = this.packetRoutes();
-    routes.forEach((route) => {
-      route.deviceIds.forEach((deviceId) => {
-        const device = this.devices.find((item) => item.id === deviceId);
-        if (device && device.routingCapacity > 0) device.routingLoad += route.value;
-      });
+    // Track per-link and per-device loads for clamping
+    const linkLoads = new Map<string, number>();
+    const deviceLoads = new Map<string, number>();
 
+    // First, sum up all route values as before
+    routes.forEach((route) => {
+      // For each device in the route, add the route value
+      route.deviceIds.forEach((deviceId) => {
+        deviceLoads.set(deviceId, (deviceLoads.get(deviceId) ?? 0) + route.value);
+      });
+      // For each link in the route, add the route value
       for (let index = 0; index < route.deviceIds.length - 1; index += 1) {
-        const link = this.findLink(route.deviceIds[index], route.deviceIds[index + 1]);
-        if (link) link.load += route.value;
+        const fromId = route.deviceIds[index];
+        const toId = route.deviceIds[index + 1];
+        const link = this.findLink(fromId, toId);
+        if (link) {
+          linkLoads.set(link.id, (linkLoads.get(link.id) ?? 0) + route.value);
+        }
       }
+    });
+
+    // Clamp device loads to their routing capacity
+    this.devices.forEach((device) => {
+      if (device.routingCapacity > 0) {
+        device.routingLoad = Math.min(deviceLoads.get(device.id) ?? 0, device.routingCapacity);
+      } else {
+        device.routingLoad = deviceLoads.get(device.id) ?? 0;
+      }
+    });
+    // Clamp link loads to their capacity
+    this.links.forEach((link) => {
+      link.load = Math.min(linkLoads.get(link.id) ?? 0, link.capacity);
     });
   }
 
